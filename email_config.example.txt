@@ -1,0 +1,9 @@
+# Copy this file to email_config.txt and add your own account details.
+# Use a Google App Password (not your normal account password).
+# Enable IMAP for this Gmail mailbox; the app sends mail over SMTP and checks
+# this mailbox for one-time-token tunnel requests over IMAP.
+EMAIL_ADDRESS=your-address@example.com
+EMAIL_PASSWORD=replace-with-a-google-app-password
+# Optional: the sender address allowed to request a tunnel. Leave blank to use
+# EMAIL_ADDRESS. If set, requests must be sent FROM this address TO EMAIL_ADDRESS.
+REQUESTER_EMAIL=

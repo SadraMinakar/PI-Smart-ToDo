@@ -1,0 +1,217 @@
+#task-search-open,
+#task-search-backdrop,
+#task-search-backdrop * {
+  box-sizing: border-box;
+}
+
+.task-search-launcher {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 9000;
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px solid #60a5fa;
+  border-radius: 999px;
+  padding: 0 16px;
+  background: #2563eb;
+  color: #fff;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  font: 600 15px/1 system-ui, sans-serif;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-search-launcher:hover,
+.task-search-launcher:focus-visible {
+  background: #1d4ed8;
+}
+
+.task-search-launcher:focus-visible,
+.task-search-dialog button:focus-visible,
+.task-search-dialog input:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.task-search-launcher svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.task-search-backdrop[hidden] {
+  display: none !important;
+}
+
+.task-search-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9100;
+  display: grid;
+  place-items: center;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  background: rgb(2 6 23 / 78%);
+}
+
+.task-search-dialog {
+  display: flex;
+  width: min(100%, 560px);
+  max-height: 85vh;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #334155;
+  border-radius: 16px;
+  background: #0f172a;
+  color: #e2e8f0;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 50%);
+  font-family: system-ui, sans-serif;
+}
+
+.task-search-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #334155;
+  padding: 14px 18px;
+}
+
+.task-search-header h2 {
+  margin: 0;
+  color: #f8fafc;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.task-search-close {
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.task-search-close:hover {
+  background: #1e293b;
+}
+
+#task-search-form {
+  padding: 16px 18px 0;
+}
+
+.task-search-label {
+  display: block;
+  margin-bottom: 8px;
+  color: #cbd5e1;
+  font-size: 13px;
+}
+
+.task-search-controls {
+  display: flex;
+  gap: 8px;
+}
+
+.task-search-controls input {
+  min-width: 0;
+  min-height: 46px;
+  flex: 1;
+  border: 1px solid #475569;
+  border-radius: 9px;
+  padding: 0 12px;
+  background: #020617;
+  color: #f8fafc;
+  font: 16px/1.3 system-ui, sans-serif;
+}
+
+.task-search-controls input::placeholder {
+  color: #94a3b8;
+}
+
+.task-search-controls button {
+  min-height: 46px;
+  border: 0;
+  border-radius: 9px;
+  padding: 0 16px;
+  background: #2563eb;
+  color: #fff;
+  font: 600 14px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.task-search-controls button:hover {
+  background: #1d4ed8;
+}
+
+.task-search-status {
+  min-height: 20px;
+  margin: 12px 18px 8px;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.task-search-results {
+  display: grid;
+  gap: 8px;
+  overflow: auto;
+  margin: 0;
+  padding: 0 18px 18px;
+  list-style: none;
+  overscroll-behavior: contain;
+}
+
+.task-search-result {
+  display: grid;
+  gap: 4px;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 11px 12px;
+  background: #111c30;
+}
+
+.task-search-result-title {
+  overflow-wrap: anywhere;
+  color: #f8fafc;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.task-search-result-meta {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.task-search-empty {
+  padding: 14px 12px;
+  color: #94a3b8;
+  font-size: 14px;
+  text-align: center;
+}
+
+@media (max-width: 420px) {
+  .task-search-launcher {
+    min-height: 46px;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .task-search-dialog {
+    max-height: 88vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-search-launcher,
+  .task-search-dialog {
+    scroll-behavior: auto;
+  }
+}

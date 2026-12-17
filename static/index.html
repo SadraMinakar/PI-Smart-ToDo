@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Smart To-Do System</title>
+    <style>
+      html, body { margin: 0; min-height: 100%; background: #020617; color: #cbd5e1; font-family: system-ui, sans-serif; }
+      #app-loading { min-height: 100vh; display: flex; align-items: center; justify-content: center; gap: .85rem; text-align: center; }
+      #app-loading::before { content: ""; width: 2rem; height: 2rem; border: 3px solid #334155; border-top-color: #60a5fa; border-radius: 50%; animation: app-loader-spin .8s linear infinite; }
+      @keyframes app-loader-spin { to { transform: rotate(360deg); } }
+    </style>
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/search.css" />
+    <link rel="stylesheet" href="/category-settings.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div id="root"><div id="app-loading" role="status" aria-live="polite">Loading Smart To-Do…</div></div>
+    <button id="category-settings-open" class="category-settings-launcher" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="category-settings-backdrop">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"></path><path d="m19.4 15 .1.1a1.8 1.8 0 0 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 0 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 0 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3H3.7a1.8 1.8 0 0 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 0 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 0 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 0 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 0 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z"></path></svg>
+      <span>Categories</span>
+    </button>
+    <button id="task-search-open" class="task-search-launcher" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="task-search-backdrop">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg>
+      <span>Search tasks</span>
+    </button>
+    <div id="category-settings-backdrop" class="category-settings-backdrop" hidden>
+      <section class="category-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="category-settings-title">
+        <header class="category-settings-header">
+          <div>
+            <h2 id="category-settings-title">Manage categories</h2>
+            <p>Rename categories and choose their colors. IDs stay fixed so existing tasks are preserved.</p>
+          </div>
+          <button id="category-settings-close" class="category-settings-close" type="button" aria-label="Close category settings">×</button>
+        </header>
+        <p id="category-settings-status" class="category-settings-status" role="status" aria-live="polite">Loading your categories…</p>
+        <form id="category-settings-form">
+          <div id="category-settings-list" class="category-settings-list"></div>
+          <footer class="category-settings-footer">
+            <span>All 6 original categories plus 5 custom slots are kept.</span>
+            <button id="category-settings-save" type="submit">Save categories</button>
+          </footer>
+        </form>
+      </section>
+    </div>
+    <div id="task-search-backdrop" class="task-search-backdrop" hidden>
+      <section class="task-search-dialog" role="dialog" aria-modal="true" aria-labelledby="task-search-title">
+        <header class="task-search-header">
+          <h2 id="task-search-title">Search tasks</h2>
+          <button id="task-search-close" class="task-search-close" type="button" aria-label="Close search">×</button>
+        </header>
+        <form id="task-search-form" role="search">
+          <label class="task-search-label" for="task-search-input">Search titles, categories, or status</label>
+          <div class="task-search-controls">
+            <input id="task-search-input" type="search" maxlength="100" autocomplete="off" placeholder="Try ‘guitar’ or ‘pending’" />
+            <button type="submit">Search</button>
+          </div>
+        </form>
+        <p id="task-search-status" class="task-search-status" aria-live="polite">Type to search your saved tasks.</p>
+        <ul id="task-search-results" class="task-search-results"></ul>
+      </section>
+    </div>
+    <script src="/category-settings.js" defer></script>
+    <script src="/search.js" defer></script>
+  </body>
+</html>
