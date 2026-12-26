@@ -1,0 +1,16 @@
+# Local application data and credentials
+/tasks.db
+/tasks.db-*
+/categories.json
+/email_config.txt
+
+# Runtime tunnel state and logs
+/current_url.txt
+/tunnel_state.json
+/tunnel.log
+*.pre-fresh-setup-*
+
+# Python environments and caches
+__pycache__/
+*.py[cod]
+.venv/

@@ -53,6 +53,7 @@ RETRY_MAX_SECONDS = _port_from_env("RETRY_MAX_SECONDS", 60)
 URL_FILE = Path(os.environ.get("URL_FILE", str(APP_DIR / "current_url.txt"))).expanduser()
 STATE_FILE = Path(os.environ.get("STATE_FILE", str(APP_DIR / "tunnel_state.json"))).expanduser()
 EMAIL_CONFIG = Path(os.environ.get("EMAIL_CONFIG", str(APP_DIR / "email_config.txt"))).expanduser()
+EMAIL_ENABLED = os.environ.get("TUNNEL_EMAIL_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
 LOG_FILE = Path(os.environ.get("LOG_FILE", "/tmp/tunnel.log")).expanduser()
 
 STOP_EVENT = threading.Event()
@@ -128,6 +129,11 @@ def save_current_url(url, path=None):
     _atomic_write(path or URL_FILE, url + "\n")
 
 
+def clear_current_url(path=None):
+    """Invalidate the published URL without exposing a stale link to the watcher."""
+    _atomic_write(path or URL_FILE, "")
+
+
 def _read_state(path=None):
     try:
         data = json.loads(Path(path or STATE_FILE).read_text(encoding="utf-8"))
@@ -164,6 +170,33 @@ def read_email_config(path=None):
     if "EMAIL_PASSWORD" in config:
         config["EMAIL_PASSWORD"] = "".join(config["EMAIL_PASSWORD"].split())
     return config
+
+
+def email_config_ready(config):
+    """Reject missing, malformed and template credentials without exposing values."""
+    address = (config.get("EMAIL_ADDRESS") or "").strip().casefold()
+    password = (config.get("EMAIL_PASSWORD") or "").strip().casefold()
+    compact_password = "".join(password.split())
+    if not address or not password or "@" not in address or "." not in address.rsplit("@", 1)[-1]:
+        return False
+    if address == "your-address@example.com":
+        return False
+    placeholders = (
+        "changeme", "change_me", "yourapppassword", "yourgoogleapppassword",
+        "your16charpassword", "replacewithagoogleapppassword",
+    )
+    return compact_password not in placeholders and not password.startswith(
+        ("your_", "your-", "replace-", "<", "[", "xxxxx")
+    )
+
+
+def error_detail(error):
+    """Return a safe exception type and numeric SMTP code, never message data."""
+    detail = type(error).__name__
+    code = getattr(error, "smtp_code", None)
+    if isinstance(code, int):
+        detail += ", SMTP {}".format(code)
+    return detail
 
 
 def get_local_ip():
@@ -204,53 +237,66 @@ def get_local_ip():
     return "unknown"
 
 
-def _send_email(url, local_ip):
+def _send_email(url, local_ip, reconnected=False):
     config = read_email_config()
-    email_address = config.get("EMAIL_ADDRESS", "").strip()
-    email_password = config.get("EMAIL_PASSWORD", "").strip()
-    if not email_address or not email_password:
-        log("Tunnel is online, but email_config.txt is missing or incomplete; no notification sent.")
+    if not email_config_ready(config):
+        log("Tunnel is online, but email_config.txt is missing or still has placeholder credentials; no notification sent.")
         return False
+    email_address = config["EMAIL_ADDRESS"].strip()
+    email_password = "".join(config["EMAIL_PASSWORD"].split())
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    opening = "Tunnel connection re-established.\n\n" if reconnected else ""
     message = MIMEText(
-        "Public URL:\n{}\n\nLocal network address:\nhttp://{}:{}\n\nTime: {}\n".format(
-            url, local_ip, LOCAL_PORT, now
+        "{}Public URL:\n{}\n\nLocal network address:\nhttp://{}:{}\n\nTime: {}\n".format(
+            opening, url, local_ip, LOCAL_PORT, now
         )
     )
-    message["Subject"] = "Smart To-Do tunnel is online"
+    message["Subject"] = "Smart To-Do tunnel connection restored" if reconnected else "Smart To-Do tunnel is online"
     message["From"] = email_address
     message["To"] = email_address
 
+    log("Sending tunnel URL/IP notification email{}.".format(" (connection restored)" if reconnected else ""))
     for attempt in range(1, 4):
         try:
             with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as server:
                 server.login(email_address, email_password)
                 server.send_message(message)
-            log("Tunnel URL/IP notification email sent.")
+            log("Tunnel URL/IP notification email sent{}.".format(" (connection restored)" if reconnected else ""))
             return True
         except Exception as error:
-            # Avoid logging exception text; SMTP errors can include account details.
-            log("Email attempt {}/3 failed ({})".format(attempt, type(error).__name__))
+            # Exception text can include account details; log only type and numeric SMTP code.
+            log("Email attempt {}/3 failed ({}).".format(attempt, error_detail(error)))
             if attempt < 3 and not STOP_EVENT.wait(attempt * 3):
                 continue
             break
     return False
 
 
-def _publish_url(url):
+def _publish_url(url, reconnected=False):
     local_ip = get_local_ip()
     previous = _read_state()
     changed = previous.get("url") != url or previous.get("local_ip") != local_ip
+    if not reconnected:
+        try:
+            reconnected = URL_FILE.is_file() and not URL_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
 
     # Save the latest URL even if email is unavailable, so it can be checked locally.
     save_current_url(url)
-    if not changed:
-        log("Tunnel reconnected with the same URL and LAN IP; no duplicate email sent.")
+    if reconnected:
+        log("Tunnel reconnected (connection re-established); publishing the active URL.")
+    elif changed:
+        log("A new tunnel URL or LAN IP is active; publishing the active URL.")
+    if not EMAIL_ENABLED:
+        log("Tunnel URL published; the parent watcher handles email notifications.")
+        return
+    if not changed and not reconnected:
+        log("Tunnel URL and LAN IP are unchanged; no duplicate email sent.")
         return
 
-    log("A new tunnel URL or LAN IP is active; updating current_url.txt and notifying.")
-    if _send_email(url, local_ip):
+    if _send_email(url, local_ip, reconnected=reconnected):
         _save_state(url, local_ip)
 
 
@@ -348,7 +394,7 @@ def _terminate_ssh(proc, reader):
     reader.join(timeout=1)
 
 
-def run_tunnel_session(stop_event):
+def run_tunnel_session(stop_event, reconnected=False):
     """Run one SSH session; return True if a public URL was established."""
     command = _ssh_command()
     log("Opening reverse SSH tunnel to {}:{} for local port {}.".format(SSH_HOST, SSH_PORT, LOCAL_PORT))
@@ -411,7 +457,7 @@ def run_tunnel_session(stop_event):
         _terminate_ssh(proc, reader)
         return False
 
-    _publish_url(tunnel_url)
+    _publish_url(tunnel_url, reconnected=reconnected)
     log("Reverse tunnel established; leaving it running until SSH or the network drops.")
 
     while not stop_event.is_set():
@@ -425,7 +471,7 @@ def run_tunnel_session(stop_event):
             new_url = extract_tunnel_url(line)
             if new_url and new_url != tunnel_url:
                 tunnel_url = new_url
-                _publish_url(tunnel_url)
+                _publish_url(tunnel_url, reconnected=False)
         if eof or (proc.poll() is not None and output_queue.empty()):
             break
 
@@ -438,6 +484,10 @@ def run_tunnel_session(stop_event):
             log("Relay removed the route; SSH process was {} before manager cleanup.".format(status))
         else:
             log("SSH session output ended; process was {} before manager cleanup.".format(status))
+    try:
+        clear_current_url()
+    except OSError as error:
+        log("Could not clear the disconnected tunnel URL ({}).".format(type(error).__name__))
     _terminate_ssh(proc, reader)
     return True
 
@@ -453,15 +503,17 @@ def main():
 
     log("Tunnel supervisor started. No timer-based tunnel rotation is enabled.")
     retry_delay = RETRY_MIN_SECONDS
+    has_connected = False
     while not STOP_EVENT.is_set():
         if not wait_for_network(STOP_EVENT):
             break
 
-        established = run_tunnel_session(STOP_EVENT)
+        established = run_tunnel_session(STOP_EVENT, reconnected=has_connected)
         if STOP_EVENT.is_set():
             break
 
         if established:
+            has_connected = True
             retry_delay = RETRY_MIN_SECONDS
         else:
             retry_delay = min(max(RETRY_MIN_SECONDS, retry_delay * 2), RETRY_MAX_SECONDS)

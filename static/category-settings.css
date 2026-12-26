@@ -234,14 +234,9 @@
   background: #450a0a;
 }
 
-.task-row-done {
-  background-image: linear-gradient(rgb(5 70 34 / 50%), rgb(5 70 34 / 50%));
-  opacity: .68;
-}
-
+.task-row-done,
 .task-row-undone {
-  background-image: linear-gradient(rgb(100 18 24 / 48%), rgb(100 18 24 / 48%));
-  opacity: .78;
+  background-color: #404040;
 }
 
 @media (max-width: 420px) {

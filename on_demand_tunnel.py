@@ -47,6 +47,13 @@ MAIL_POLL_SECONDS = _positive_int_env("MAIL_POLL_SECONDS", 30)
 TUNNEL_DURATION_SECONDS = _positive_int_env("TUNNEL_DURATION_SECONDS", 20 * 60)
 TUNNEL_SETUP_TIMEOUT_SECONDS = _positive_int_env("TUNNEL_SETUP_TIMEOUT_SECONDS", 180)
 
+INITIAL_NOTICE = "The on-demand To-Do watcher is online."
+RESTORED_NOTICE = "Internet/email connection restored; the To-Do app is available on the LAN."
+LAN_CHANGED_NOTICE = "The To-Do LAN address changed."
+TUNNEL_READY_NOTICE = "Temporary To-Do tunnel is ready."
+TUNNEL_RESTORED_NOTICE = "Temporary To-Do tunnel connection restored; the tunnel is ready again."
+TUNNEL_URL_CHANGED_NOTICE = "Temporary To-Do tunnel URL changed; the tunnel is ready."
+
 REQUEST_SUBJECT = "Request Smart To-Do tunnel"
 REQUEST_TOKEN_PATTERN = re.compile(
     r"(?im)^\s*TUNNEL_REQUEST_TOKEN\s*=\s*([A-Za-z0-9_-]+)\s*$"
@@ -122,8 +129,8 @@ def _uid_values(data):
 def poll_mailbox(config, last_uid, request_token):
     """Check Gmail INBOX for new request messages; return (high-water UID, requests)."""
     address = config["EMAIL_ADDRESS"].strip()
-    password = config["EMAIL_PASSWORD"].strip()
-    requester = config.get("REQUESTER_EMAIL", "").strip() or address
+    password = "".join(config["EMAIL_PASSWORD"].split())
+    requester = (config.get("REQUESTER_EMAIL") or "").strip() or address
     host = config.get("IMAP_HOST", IMAP_HOST).strip()
     try:
         port = int(config.get("IMAP_PORT", IMAP_PORT))
@@ -172,15 +179,20 @@ def poll_mailbox(config, last_uid, request_token):
 
 def send_notice(config, request_token, local_ip, reason, tunnel_url=None, seconds_remaining=None):
     """Send a local-IP/status email with a mailto button; include URL when active."""
-    address = config.get("EMAIL_ADDRESS", "").strip()
-    password = config.get("EMAIL_PASSWORD", "").strip()
-    requester = config.get("REQUESTER_EMAIL", address).strip() or address
-    if not address or not password:
-        tunnel_manager.log("Email config is incomplete; no on-demand notification sent.")
+    address = (config.get("EMAIL_ADDRESS") or "").strip()
+    password = "".join((config.get("EMAIL_PASSWORD") or "").split())
+    requester = (config.get("REQUESTER_EMAIL") or address).strip() or address
+    if not tunnel_manager.email_config_ready(config):
+        tunnel_manager.log("Email config is missing or still has placeholder credentials; no on-demand notification sent.")
         return False
 
     local_url = "http://{}:{}".format(local_ip, tunnel_manager.LOCAL_PORT)
     subject = "Smart To-Do temporary tunnel is ready" if tunnel_url else "Smart To-Do access status"
+    reason_text = reason.casefold()
+    if any(word in reason_text for word in ("connection restored", "re-established", "reconnected")):
+        subject = "Smart To-Do temporary tunnel connection restored" if tunnel_url else "Smart To-Do connection restored"
+    elif reason == TUNNEL_URL_CHANGED_NOTICE:
+        subject = "Smart To-Do temporary tunnel URL changed"
     # Requests must land in the mailbox this watcher polls; REQUESTER_EMAIL is
     # only the sender address authorized by is_authorized_request().
     button_url = request_mailto(address, request_token)
@@ -223,14 +235,15 @@ def send_notice(config, request_token, local_ip, reason, tunnel_url=None, second
     message.attach(MIMEText(plain, "plain", "utf-8"))
     message.attach(MIMEText("\n".join(html_parts), "html", "utf-8"))
 
+    tunnel_manager.log("Sending on-demand email: {}".format(reason))
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as server:
             server.login(address, password)
             server.send_message(message, to_addrs=recipients)
-        tunnel_manager.log("On-demand status email sent.")
+        tunnel_manager.log("On-demand email sent: {}".format(reason))
         return True
     except Exception as error:
-        tunnel_manager.log("On-demand email failed ({}).".format(type(error).__name__))
+        tunnel_manager.log("On-demand email failed ({}): {}".format(tunnel_manager.error_detail(error), reason))
         return False
 
 
@@ -308,14 +321,19 @@ class TunnelSession:
             remaining = max(0, int(self.expires_at - time.monotonic())) if self.expires_at else None
         return remaining
 
+    def _clear_url(self):
+        with self.lock:
+            self.current_url = ""
+
     def _run(self):
         process = None
         ready = False
         expires_at = None
         last_url = ""
+        connection_lost = False
         url_notice_sent = False
-        last_url_notice_at = 0
-        url_file = None
+        url_notice_reason = ""
+        last_url_notice_at = None
         try:
             manager_path = self.app_dir / "tunnel.py"
             if not manager_path.is_file():
@@ -328,10 +346,11 @@ class TunnelSession:
                 environment.update({
                     "APP_DIR": str(self.app_dir),
                     "EMAIL_CONFIG": os.devnull,
+                    "TUNNEL_EMAIL_ENABLED": "0",
                     "LOCAL_PORT": str(tunnel_manager.LOCAL_PORT),
                     "URL_FILE": str(url_file),
                     "STATE_FILE": str(runtime / "tunnel_state.json"),
-                    "LOG_FILE": str(runtime / "tunnel.log"),
+                    "LOG_FILE": str(tunnel_manager.LOG_FILE),
                 })
                 tunnel_manager.log("Starting a fresh localhost.run session for the email request.")
                 process = subprocess.Popen(
@@ -342,42 +361,50 @@ class TunnelSession:
                 setup_deadline = time.monotonic() + self.setup_timeout_seconds
 
                 while not self.stop_event.is_set():
-                    if process.poll() is not None:
+                    exit_code = process.poll()
+                    if exit_code is not None:
                         if not ready:
+                            tunnel_manager.log("Tunnel manager exited before it created a URL (exit code {}).".format(exit_code))
                             self.notify("Tunnel manager exited before it created a URL.", "", None)
+                        else:
+                            tunnel_manager.log("Tunnel manager exited after a URL was assigned (exit code {}); closing the requested session.".format(exit_code))
+                            self._clear_url()
                         break
 
                     url = _read_url(url_file)
-                    if url and url != last_url:
-                        last_url = url
-                        first_url = not ready
-                        ready = True
-                        remaining = self._set_url(url, first_url)
-                        if first_url:
-                            expires_at = time.monotonic() + self.duration_seconds
+                    if not url and ready and not connection_lost:
+                        connection_lost = True
+                        self._clear_url()
+                        tunnel_manager.log("Requested tunnel connection lost; waiting for SSH to reconnect.")
+                    elif url and (not ready or connection_lost or url != last_url):
+                        if not ready:
+                            reason = TUNNEL_READY_NOTICE
+                        elif connection_lost:
+                            reason = TUNNEL_RESTORED_NOTICE
+                            tunnel_manager.log("Requested tunnel connection restored; sending the active URL{}.".format(
+                                " (changed)" if url != last_url else " (same URL)"
+                            ))
+                        else:
+                            reason = TUNNEL_URL_CHANGED_NOTICE
+                            tunnel_manager.log("Requested tunnel URL changed; sending the new URL.")
+
+                        remaining = self._set_url(url, not ready)
+                        if not ready:
+                            ready = True
+                            with self.lock:
+                                expires_at = self.expires_at
                             tunnel_manager.log(
                                 "Requested tunnel is active; its configured {}-second timer has started.".format(
                                     self.duration_seconds
                                 )
                             )
-                        url_notice_sent = bool(
-                            self.notify("Temporary To-Do tunnel is ready.", url, remaining)
-                        )
+                        last_url = url
+                        connection_lost = False
+                        url_notice_reason = reason
+                        url_notice_sent = bool(self.notify(reason, url, remaining))
                         last_url_notice_at = time.monotonic()
 
                     now = time.monotonic()
-                    if (
-                        ready
-                        and last_url
-                        and not url_notice_sent
-                        and now - last_url_notice_at >= MAIL_POLL_SECONDS
-                    ):
-                        _, current_url, remaining = self.snapshot()
-                        url_notice_sent = bool(
-                            self.notify("Temporary To-Do tunnel is ready.", current_url, remaining)
-                        )
-                        last_url_notice_at = now
-
                     if ready and expires_at is not None and now >= expires_at:
                         tunnel_manager.log("Requested tunnel reached its configured time limit.")
                         break
@@ -385,6 +412,18 @@ class TunnelSession:
                         tunnel_manager.log("No localhost.run URL arrived before the setup timeout.")
                         self.notify("The tunnel did not start in time. You can request another one.", "", None)
                         break
+                    if (
+                        ready
+                        and not connection_lost
+                        and not url_notice_sent
+                        and last_url_notice_at is not None
+                        and now - last_url_notice_at >= MAIL_POLL_SECONDS
+                    ):
+                        _, current_url, remaining = self.snapshot()
+                        if current_url:
+                            tunnel_manager.log("Retrying requested tunnel URL email.")
+                            url_notice_sent = bool(self.notify(url_notice_reason, current_url, remaining))
+                            last_url_notice_at = time.monotonic()
                     self.stop_event.wait(1)
 
                 if ready and not self.stop_event.is_set():
@@ -414,7 +453,8 @@ class OnDemandController:
         self.session = TunnelSession(APP_DIR, self._notify)
         self.last_notified_ip = None
         self.mailbox_was_online = False
-        self.last_error_log = 0
+        self.mailbox_failed = False
+        self.last_error_log = None
 
     def _current_token(self):
         with self.token_lock:
@@ -434,7 +474,12 @@ class OnDemandController:
         with self.request_lock:
             active, url, remaining = self.session.snapshot()
             if active:
-                reason = "A temporary tunnel is already active. Use its current URL below."
+                if url:
+                    reason = "A temporary tunnel is already active. Use its current URL below."
+                elif remaining is not None:
+                    reason = "The temporary tunnel is reconnecting; its link will be emailed when it is ready."
+                else:
+                    reason = "A temporary tunnel is already starting; its link will be emailed when it is ready."
                 self._notify(reason, url, remaining)
                 return
 
@@ -447,7 +492,8 @@ class OnDemandController:
 
     def run(self):
         last_uid = None
-        notice_pending = True
+        pending_reason = INITIAL_NOTICE
+        ip_change_pending = False
         while not STOP_EVENT.is_set():
             try:
                 latest_uid, requests = poll_mailbox(
@@ -459,9 +505,9 @@ class OnDemandController:
                 if self.mailbox_was_online:
                     tunnel_manager.log("Mailbox connection lost ({}); will retry.".format(type(error).__name__))
                 self.mailbox_was_online = False
-                notice_pending = True
+                self.mailbox_failed = True
                 now = time.monotonic()
-                if now - self.last_error_log >= 300:
+                if self.last_error_log is None or now - self.last_error_log >= 300:
                     tunnel_manager.log(
                         "IMAP poll failed ({}). Check Gmail IMAP access and the local email_config.txt.".format(
                             type(error).__name__
@@ -469,32 +515,29 @@ class OnDemandController:
                     )
                     self.last_error_log = now
             else:
-                is_first_connection = last_uid is None
-                reconnected = not self.mailbox_was_online and not is_first_connection
+                if self.mailbox_failed:
+                    tunnel_manager.log("Mailbox connection restored; sending a re-established-connection status email.")
+                    pending_reason = RESTORED_NOTICE
+                    self.mailbox_failed = False
                 self.mailbox_was_online = True
                 last_uid = latest_uid
 
-                if is_first_connection:
-                    notice_pending = True
-                    reason = "The on-demand To-Do watcher is online."
-                elif reconnected:
-                    notice_pending = True
-                    reason = "Internet/email connection restored; the To-Do app is available on the LAN."
-                else:
-                    reason = "The To-Do app is available on the LAN."
                 local_ip = tunnel_manager.get_local_ip()
-                if (
-                    local_ip != "unknown"
-                    and self.last_notified_ip is not None
-                    and local_ip != self.last_notified_ip
-                ):
-                    notice_pending = True
-                    reason = "The To-Do LAN address changed."
+                if local_ip != "unknown" and self.last_notified_ip is not None:
+                    if local_ip != self.last_notified_ip:
+                        if not ip_change_pending:
+                            tunnel_manager.log("The To-Do LAN address changed.")
+                        ip_change_pending = True
+                    else:
+                        ip_change_pending = False
 
-                if notice_pending:
-                    if self._notify(reason):
-                        self.last_notified_ip = local_ip
-                        notice_pending = False
+                reason = pending_reason
+                if ip_change_pending:
+                    reason = "{} {}".format(reason, LAN_CHANGED_NOTICE) if reason else LAN_CHANGED_NOTICE
+                if reason and self._notify(reason):
+                    self.last_notified_ip = local_ip
+                    pending_reason = None
+                    ip_change_pending = False
 
                 for _uid in requests:
                     tunnel_manager.log("Received an authorized on-demand tunnel request.")
@@ -512,9 +555,9 @@ def _request_stop(signum, _frame):
 
 def main():
     config = tunnel_manager.read_email_config(EMAIL_CONFIG)
-    if not config.get("EMAIL_ADDRESS", "").strip() or not config.get("EMAIL_PASSWORD", "").strip():
+    if not tunnel_manager.email_config_ready(config):
         raise SystemExit(
-            "Set EMAIL_ADDRESS and EMAIL_PASSWORD in {} (file mode 600).".format(EMAIL_CONFIG)
+            "Set EMAIL_ADDRESS and EMAIL_PASSWORD in {} to your Gmail address and App Password (file mode 600).".format(EMAIL_CONFIG)
         )
     if not (APP_DIR / "tunnel.py").is_file():
         raise SystemExit("tunnel.py was not found in APP_DIR {}.".format(APP_DIR))
