@@ -20,8 +20,8 @@ These commands are for Debian/Ubuntu-based systems. From a terminal:
 ```sh
 sudo apt update
 sudo apt install -y git python3 python3-venv python3-pip openssh-client
-git clone https://github.com/SadraMinakar/Pi-todo-server.git
-cd Pi-todo-server
+git clone https://github.com/SadraMinakar/PI-Smart-ToDo.git
+cd PI-Smart-ToDo
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
@@ -43,7 +43,7 @@ chmod 600 email_config.txt
 
 Replace the example email and password with your own values before starting. The script creates a private placeholder config and exits if you have not created one yet. It starts the app and mailbox watcher in the foreground; keep the terminal open. Press Ctrl+C to stop them. `APP_PYTHON=.venv/bin/python ./pc-setup/run-on-demand.sh` selects a virtual environment explicitly.
 
-The optional tunnel diagnostics and isolated demo scripts are in [`pc-setup/`](pc-setup/). The isolated Cloudflare demo uses a temporary app copy and blank database; it does not use your task database or email config.
+The optional localhost.run SSH diagnostic is in [`pc-setup/`](pc-setup/). It serves a disposable test page and does not use your task database or email config.
 
 ## Raspberry Pi setup
 
@@ -52,8 +52,8 @@ Use Raspberry Pi OS or another systemd-based Raspberry Pi Linux distribution wit
 ```sh
 sudo apt update
 sudo apt install -y git python3
-git clone https://github.com/SadraMinakar/Pi-todo-server.git
-cd Pi-todo-server
+git clone https://github.com/SadraMinakar/PI-Smart-ToDo.git
+cd PI-Smart-ToDo
 sudo ./setup-on-demand-pi.sh
 ```
 
@@ -120,11 +120,13 @@ Email transport details, if a network firewall is involved:
 
 If no email arrives, check the spam folder, the App Password, IMAP setting, and that the watcher is running. On the Pi, inspect `sudo journalctl -u on-demand-tunnel.service -f`. If the request is ignored, use the newest status email and verify the message is sent from the configured `REQUESTER_EMAIL` to `EMAIL_ADDRESS`.
 
+The watcher sends a status email when it first connects to the mailbox and after an IMAP outage is resolved. A requested tunnel also sends a new notification when SSH reconnects, even if the relay returns the same URL; the original 20-minute timer does not restart. The watcher retries failed notification emails while the event is still relevant. The journal (and `/tmp/tunnel.log` by default) logs mailbox outages/restoration, tunnel outages/restoration, and email attempts with the exception type and SMTP code when available; public URLs and account details are not logged. The mailbox and tunnel are separate: IMAP recovery does not imply that an SSH tunnel is online.
+
 ## Local data and credentials
 
 - `tasks.db` is created automatically beside `app.py`. It is ignored by Git; back it up privately if you need to preserve your tasks.
 - `categories.json` is created when you save category changes. It is ignored by Git.
-- `email_config.txt` contains credentials, is ignored by Git, and should have mode `600`. The tracked `email_config.example.txt` contains placeholders only.
+- `email_config.txt` is local-only, ignored by Git, and should have mode `600`. The tracked `email_config.example.txt` contains placeholders only; copy it to create your private config.
 - Do not commit task databases, app passwords, tunnel URLs, or backups. `.gitignore` protects future additions; it does not remove data that was committed in earlier Git history. Review/purge repository history before making an existing private repository public.
 
 ## Security

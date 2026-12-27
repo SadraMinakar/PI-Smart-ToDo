@@ -122,6 +122,26 @@ class AppSearchTests(unittest.TestCase):
         self.assertIn("Manage categories", (Path(todo_app.STATIC_DIR) / "index.html").read_text(encoding="utf-8"))
         self.assertIn("mark-undone-button", styles)
 
+    def test_task_rows_use_solid_neutral_gray_only_for_done_and_undone(self):
+        bundle = (Path(todo_app.STATIC_DIR) / "app.js").read_text(encoding="utf-8")
+        styles = (Path(todo_app.STATIC_DIR) / "category-settings.css").read_text(encoding="utf-8")
+        for task, done, color in (("T", "dl", "W"), ("_", "Q", "dl")):
+            with self.subTest(task=task):
+                self.assertIn(
+                    '{}?"task-row-done":{}.status==="undone"?"task-row-undone":""'.format(done, task),
+                    bundle,
+                )
+                self.assertIn(
+                    'style:{{backgroundColor:{}||{}.status==="undone"?undefined:{}}}'.format(done, task, color),
+                    bundle,
+                )
+                self.assertNotIn('{}.status==="pending"||{}.status==="undone"?"task-row-undone"'.format(task, task), bundle)
+        self.assertIn(".task-row-done,\n.task-row-undone {\n  background-color: #404040;\n}", styles)
+        self.assertNotIn("linear-gradient", styles)
+        self.assertNotIn("opacity: .68", styles)
+        self.assertNotIn("opacity: .78", styles)
+        self.assertIn("style:{backgroundColor:vf.ideas}", bundle)
+
     def test_vary_header_is_present_for_uncompressed_clients_too(self):
         response = self.client.get("/app.js", headers={"Accept-Encoding": "identity"})
         try:
